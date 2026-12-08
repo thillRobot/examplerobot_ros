@@ -1,37 +1,43 @@
 FROM ros:noetic-robot-focal
 
-ENV NVIDIA_VISIBLE_DEVICES \
-    ${NVIDIA_VISIBLE_DEVICES:-all}
-ENV NVIDIA_DRIVER_CAPABILITIES \
-    ${NVIDIA_DRIVER_CAPABILITIES:+$NVIDIA_DRIVER_CAPABILITIES,}graphics
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute
 
-RUN rm /bin/sh && ln -s /bin/bash /bin/sh
+SHELL ["/bin/bash", "-c"]
 
-RUN apt update && apt upgrade -y && apt install -y apt-utils build-essential vim git python3-catkin-tools 
+# --- Fix the expired ROS apt signing key (expired June 2025) ---
+# The key baked into the old ros:noetic image makes every `apt update` fail,
+# so drop the old source list, fetch the current key, and re-add the repo.
+RUN rm -f /etc/apt/sources.list.d/ros1-latest.list \
+          /etc/apt/sources.list.d/ros1-snapshots.list \
+          /usr/share/keyrings/ros1-latest-archive-keyring.gpg && \
+    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates gnupg && \
+    curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+        -o /usr/share/keyrings/ros-archive-keyring.gpg && \
+    echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros/ubuntu focal main" \
+        > /etc/apt/sources.list.d/ros1.list && \
+    apt-get update
 
-RUN apt update && apt install -y ros-noetic-rviz ros-noetic-joint-state-publisher-gui ros-noetic-gazebo-ros ros-noetic-gazebo-ros-pkgs ros-noetic-gazebo-ros-control ros-noetic-rqt-reconfigure ros-noetic-rqt-publisher ros-noetic-controller-manager ros-noetic-ros-control ros-noetic-ros-controllers ros-noetic-rviz-visual-tools 
+# --- Tools + ROS packages (MoveIt from apt instead of a source build) ---
+RUN apt-get install -y --no-install-recommends \
+        apt-utils build-essential vim git python3-pip \
+        python3-catkin-tools python3-wstool python3-rosdep \
+        ros-noetic-rviz ros-noetic-joint-state-publisher-gui \
+        ros-noetic-gazebo-ros ros-noetic-gazebo-ros-pkgs ros-noetic-gazebo-ros-control \
+        ros-noetic-rqt-reconfigure ros-noetic-rqt-publisher \
+        ros-noetic-controller-manager ros-noetic-ros-control ros-noetic-ros-controllers \
+        ros-noetic-rviz-visual-tools \
+        ros-noetic-moveit ros-noetic-moveit-visual-tools ros-noetic-moveit-servo \
+        ros-noetic-cv-bridge ros-noetic-image-view && \
+    rm -rf /var/lib/apt/lists/*
 
-# ros-noetic-moveit ros-noetic-moveit-core ros-noetic-moveit-visual-tools # moveit is compiled from source below, do not install with apt
-
-RUN rosdep update && apt update && apt dist-upgrade -y
-
-RUN apt install python3-wstool python3-catkin-tools clang-format-10 python3-rosdep -y
-
-ENV MOVEIT_WS=/home/moveit_ws
-RUN mkdir $MOVEIT_WS && \
-    cd $MOVEIT_WS && \
-    wstool init src && \ 
-    wstool merge -t src https://raw.githubusercontent.com/ros-planning/moveit/noetic-devel/moveit.rosinstall && \
-    wstool update -t src && \
-    DEBIAN_FRONTEND=noninteractive rosdep install -y --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} && \
-    catkin config --extend /opt/ros/${ROS_DISTRO} --cmake-args -DCMAKE_BUILD_TYPE=Release && \
-    catkin config --blacklist rviz_visual_tools && \
-    catkin clean && catkin build && \
-    source $MOVEIT_WS/devel/setup.bash
+RUN rosdep update || true
 
 EXPOSE 11345
 
 COPY ./examplerobot_entrypoint.sh /
+RUN chmod +x /examplerobot_entrypoint.sh
 
 ENTRYPOINT ["/examplerobot_entrypoint.sh"]
 
